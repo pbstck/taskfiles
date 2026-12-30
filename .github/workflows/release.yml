@@ -18,17 +18,28 @@ on:
           - v1
 
 permissions:
-  actions: write
-  contents: write
+  contents: read
 
 jobs:
   release-tag:
     runs-on: ubuntu-latest
+    # This environment accepts only the branch main, and it holds the key of the GitHub App pbstck-release. A ruleset
+    # lets only this app create, move or delete the tags v*.
+    environment: release
     steps:
+      # This token can write to this repository only, for one hour.
+      - name: Create the release token
+        id: release-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          token: ${{ steps.release-token.outputs.token }}
 
       - name: Git push release tag
         run: |
