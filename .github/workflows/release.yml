@@ -24,11 +24,16 @@ permissions:
 jobs:
   release-tag:
     runs-on: ubuntu-latest
+    # This environment accepts only the branch main, and it holds the deploy key. A ruleset lets only this key
+    # create, move or delete the tags v*.
+    environment: release
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          # Without this secret, checkout uses GITHUB_TOKEN, and the ruleset refuses the push of the tags.
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
 
       - name: Git push release tag
         run: |
