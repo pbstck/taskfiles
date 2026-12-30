@@ -1,0 +1,26 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  infra-approved:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The same version as setup-task of pbstck/actions. This repository is public, thus it cannot use that action.
+      - uses: go-task/setup-task@v2
+        with:
+          version: 3.52.0
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.0
+          terraform_wrapper: false
+      - run: ./test/infra-approved.test.sh
