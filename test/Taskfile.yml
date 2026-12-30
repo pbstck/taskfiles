@@ -1,0 +1,21 @@
+version: '3'
+
+# A small app that uses infra-approved.yml. infra-approved.test.sh runs these tasks in a copy.
+includes:
+  infra:
+    taskfile: ../taskfile/infra-approved.yml
+    dir: ./infra
+
+tasks:
+  plan/prod:
+    cmds:
+      - task: infra:plan
+        vars: { STAGE: prod }
+  deploy/dev:
+    cmds:
+      - task: infra:deploy
+        vars: { STAGE: dev }
+  deploy/prod:
+    cmds:
+      - task: infra:deploy-approved
+        vars: { STAGE: prod }

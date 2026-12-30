@@ -1,0 +1,115 @@
+version: '3'
+
+# Terraform tasks for an app that uses CD-taskfile of pbstck/actions with `app_roles: true`.
+# See "infra-approved.yml" in the README.
+#
+# infra.yml gives the plan file from one job to the other. This file contains the secrets of the state in clear
+# text. Here, only a fingerprint of the plan goes from one job to the other.
+
+includes:
+  vars:
+    taskfile: vars.yml
+    internal: true
+
+tasks:
+  # Shows the plan, and writes `plan_fingerprint` to GITHUB_OUTPUT.
+  plan:
+    internal: true
+    requires: { vars: [STAGE] }
+    set: [pipefail]
+    env: { TF_WORKSPACE: '{{.STAGE}}' }
+    cmds:
+      - defer: rm -f plan.txt plan.tfplan plan.fingerprint
+      - terraform init -reconfigure -input=false
+      - terraform plan -input=false -no-color -out=plan.tfplan -var git_revision={{.GIT_REVISION}} | tee plan.txt
+      - silent: true
+        cmd: |
+          [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
+            echo "### terraform plan {{.STAGE}}"
+            echo '```'
+            grep -E "^  # |^Plan:|^No changes|^Changes to Outputs" plan.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - task: fingerprint
+        vars: { STAGE: '{{.STAGE}}' }
+      - silent: true
+        cmd: |
+          echo "Fingerprint of the plan: $(cat plan.fingerprint)"
+          [ -z "${GITHUB_OUTPUT:-}" ] || echo "plan_fingerprint=$(cat plan.fingerprint)" >> "$GITHUB_OUTPUT"
+
+  # Applies with no comparison. Use it only for a stage that has no approval, for example dev.
+  deploy:
+    internal: true
+    requires: { vars: [STAGE] }
+    env: { TF_WORKSPACE: '{{.STAGE}}' }
+    cmds:
+      - terraform init -reconfigure -input=false
+      - terraform apply -input=false -auto-approve -var git_revision={{.GIT_REVISION}}
+
+  # Makes the plan again, and applies it only if its changes are the same as in the approved plan.
+  deploy-approved:
+    internal: true
+    requires: { vars: [STAGE] }
+    env: { TF_WORKSPACE: '{{.STAGE}}' }
+    preconditions:
+      - sh: '[ -n "${APPROVED_PLAN_FINGERPRINT:-}" ]'
+        msg: "APPROVED_PLAN_FINGERPRINT is empty: this task applies only a plan that a person approved in the CD workflow."
+    cmds:
+      - defer: rm -f plan.tfplan plan.fingerprint
+      - terraform init -reconfigure -input=false
+      - terraform plan -input=false -no-color -out=plan.tfplan -var git_revision={{.GIT_REVISION}}
+      - task: fingerprint
+        vars: { STAGE: '{{.STAGE}}' }
+      - silent: true
+        cmd: |
+          FINGERPRINT=$(cat plan.fingerprint)
+          if [ "$FINGERPRINT" != "$APPROVED_PLAN_FINGERPRINT" ]; then
+            MESSAGE="The plan is not the approved plan: the infrastructure changed after the job plan. Terraform applied nothing. If a newer version is already in prod, do not run this workflow run again. If not, read the new plan in this log, then use Re-run all jobs (not Re-run failed jobs) to approve it."
+            echo "::error::$MESSAGE"
+            echo "Approved: $APPROVED_PLAN_FINGERPRINT"
+            echo "Now:      $FINGERPRINT"
+            [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - terraform apply -input=false plan.tfplan
+
+  # Writes the hash of the changes in plan.tfplan to plan.fingerprint. It replaces the secret values before the
+  # hash. Thus a change of only a secret value does not change the hash. The log of the plan does not show it either.
+  fingerprint:
+    internal: true
+    silent: true
+    requires: { vars: [STAGE] }
+    set: [pipefail]
+    env: { TF_WORKSPACE: '{{.STAGE}}' }
+    cmds:
+      - |
+        terraform show -json plan.tfplan | jq -n -S -c '
+          def mask($s):
+            if $s == true then "(sensitive)"
+            elif type == "object" and ($s | type) == "object" then with_entries(.key as $k | .value |= mask($s[$k]))
+            elif type == "array" and ($s | type) == "array" then [range(length) as $i | .[$i] | mask($s[$i])]
+            else . end;
+          def change: {
+            actions, replace_paths, importing, after_unknown,
+            before: (.before_sensitive as $s | .before | mask($s)),
+            after: (.after_sensitive as $s | .after | mask($s))
+          };
+          # With -n and input, jq fails if terraform show gives nothing.
+          input
+          | if .format_version == null or .errored == true or .complete == false
+          then error("not a complete Terraform plan") else . end
+          | {
+              resources: [
+                .resource_changes[]?
+                | select(.change.actions != ["no-op"] or .previous_address != null or .change.importing != null)
+                | {address, previous_address, deposed, change: (.change | change)}
+              ] | sort_by(.address, .deposed),
+              outputs: (.output_changes // {} | map_values(select(.actions != ["no-op"]) | change)),
+              actions: [
+                .action_invocations[]?
+                | .config_sensitive as $s
+                | .config_values |= mask($s)
+                | del(.config_sensitive)
+              ]
+            }
+        ' | shasum -a 256 | cut -d " " -f 1 > plan.fingerprint
