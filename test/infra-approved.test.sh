@@ -54,6 +54,13 @@ check "deploy/dev applies with no fingerprint" run deploy/dev
 if TF_VAR_size=text run plan/prod; then ko "a plan with an error fails"; else ok "a plan with an error fails"; fi
 check "a plan with an error writes no fingerprint" test ! -s "$GITHUB_OUTPUT"
 
+echo "# With the names of infra.yml"
+check "terraform/plan gives a fingerprint" bash -c "task -y infra:terraform/plan STAGE=prod > '$WORK/log' 2>&1 && grep -q '^plan_fingerprint=' '$GITHUB_OUTPUT'"
+check "terraform/apply applies with no fingerprint in dev" run infra:terraform/apply STAGE=dev
+check "terraform/apply refuses an empty fingerprint in beta" refused infra:terraform/apply STAGE=beta
+check "terraform/apply refuses an empty fingerprint in prod" refused infra:terraform/apply STAGE=prod
+check "lint/check passes" run infra:lint/check
+
 # These plans are difficult to make with Terraform. A false terraform gives the JSON.
 echo "# With a false terraform"
 mkdir "$WORK/bin"

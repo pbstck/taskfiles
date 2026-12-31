@@ -73,6 +73,25 @@ tasks:
           fi
       - terraform apply -input=false plan.tfplan
 
+  # The names of infra.yml, for global.yml and CI-infra.
+  terraform/plan:
+    requires: { vars: [STAGE] }
+    cmds:
+      - task: plan
+        vars: { STAGE: '{{.STAGE}}' }
+
+  terraform/apply:
+    requires: { vars: [STAGE] }
+    cmds:
+      - task: '{{if eq .STAGE "dev"}}deploy{{else}}deploy-approved{{end}}'
+        vars: { STAGE: '{{.STAGE}}' }
+
+  lint/check:
+    cmd: terraform fmt -check -recursive
+
+  lint/format:
+    cmd: terraform fmt -recursive
+
   # Writes the hash of the changes in plan.tfplan to plan.fingerprint. It replaces the secret values before the
   # hash. Thus a change of only a secret value does not change the hash. The log of the plan does not show it either.
   fingerprint:
