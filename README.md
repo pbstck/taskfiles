@@ -33,9 +33,10 @@ only the plan that a person approved. The plan file contains secrets, thus only 
 | `deploy` | Applies with no comparison, for a stage that has no approval (dev) |
 | `deploy-approved` | Makes the plan again. If its fingerprint is not `APPROVED_PLAN_FINGERPRINT`, it applies nothing |
 
-An app that uses `global.yml` needs no other change than `infra.yml` to `infra-approved.yml`: this file also has the tasks
-`terraform/plan`, `terraform/apply` and `lint/*` of `infra.yml`. `terraform/apply` applies with no comparison in dev, and
-only the approved plan in beta and prod.
+An app that uses `global.yml` changes `infra.yml` to `infra-approved.yml`: this file also has the tasks `terraform/plan`,
+`terraform/apply` and `lint/*` of `infra.yml`. It also needs `app_roles: true` in its CD, and `*.tfplan` in its
+`.gitignore`. `terraform/apply` applies with no comparison in dev, and only the approved plan in every other stage.
+`PLAN_PATH` has no effect.
 
 Each task needs `STAGE`, the name of the Terraform workspace. The Terraform code must have the variable `git_revision`.
 
