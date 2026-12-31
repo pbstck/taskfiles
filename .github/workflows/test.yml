@@ -21,6 +21,6 @@ jobs:
           version: 3.52.0
       - uses: hashicorp/setup-terraform@v4
         with:
-          terraform_version: 1.17.0
+          terraform_version: v1.17.3
           terraform_wrapper: false
       - run: ./test/infra-approved.test.sh
