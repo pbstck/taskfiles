@@ -21,7 +21,7 @@ tasks:
     cmds:
       - defer: rm -f plan.txt plan.tfplan plan.fingerprint
       - terraform init -reconfigure -input=false
-      - terraform plan -input=false -no-color -out=plan.tfplan -var git_revision={{.GIT_REVISION}} | tee plan.txt
+      - terraform plan -input=false -no-color -out=plan.tfplan -var git_revision={{.GIT_REVISION}} {{.ADDITIONAL_VARIABLE}} | tee plan.txt
       - silent: true
         cmd: |
           [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
@@ -42,9 +42,12 @@ tasks:
     internal: true
     requires: { vars: [STAGE] }
     env: { TF_WORKSPACE: '{{.STAGE}}' }
+    preconditions:
+      - sh: '[ "$TF_WORKSPACE" = "{{.STAGE}}" ]'
+        msg: "TF_WORKSPACE is set in your shell to another stage than {{.STAGE}}. Unset it."
     cmds:
       - terraform init -reconfigure -input=false
-      - terraform apply -input=false -auto-approve -var git_revision={{.GIT_REVISION}}
+      - terraform apply -input=false -auto-approve -var git_revision={{.GIT_REVISION}} {{.ADDITIONAL_VARIABLE}}
 
   # Makes the plan again, and applies it only if its changes are the same as in the approved plan.
   deploy-approved:
@@ -52,12 +55,14 @@ tasks:
     requires: { vars: [STAGE] }
     env: { TF_WORKSPACE: '{{.STAGE}}' }
     preconditions:
+      - sh: '[ "$TF_WORKSPACE" = "{{.STAGE}}" ]'
+        msg: "TF_WORKSPACE is set in your shell to another stage than {{.STAGE}}. Unset it."
       - sh: '[ -n "${APPROVED_PLAN_FINGERPRINT:-}" ]'
         msg: "APPROVED_PLAN_FINGERPRINT is empty: this task applies only a plan that a person approved in the CD workflow."
     cmds:
       - defer: rm -f plan.tfplan plan.fingerprint
       - terraform init -reconfigure -input=false
-      - terraform plan -input=false -no-color -out=plan.tfplan -var git_revision={{.GIT_REVISION}}
+      - terraform plan -input=false -no-color -out=plan.tfplan -var git_revision={{.GIT_REVISION}} {{.ADDITIONAL_VARIABLE}}
       - task: fingerprint
         vars: { STAGE: '{{.STAGE}}' }
       - silent: true
@@ -72,6 +77,25 @@ tasks:
             exit 1
           fi
       - terraform apply -input=false plan.tfplan
+
+  # The names of infra.yml, for global.yml and CI-infra.
+  terraform/plan:
+    requires: { vars: [STAGE] }
+    cmds:
+      - task: plan
+        vars: { STAGE: '{{.STAGE}}', GIT_REVISION: '{{.GIT_REVISION}}', ADDITIONAL_VARIABLE: '{{.ADDITIONAL_VARIABLE}}' }
+
+  terraform/apply:
+    requires: { vars: [STAGE] }
+    cmds:
+      - task: '{{if eq .STAGE "dev"}}deploy{{else}}deploy-approved{{end}}'
+        vars: { STAGE: '{{.STAGE}}', GIT_REVISION: '{{.GIT_REVISION}}', ADDITIONAL_VARIABLE: '{{.ADDITIONAL_VARIABLE}}' }
+
+  lint/check:
+    cmd: terraform fmt -check -recursive
+
+  lint/format:
+    cmd: terraform fmt -recursive
 
   # Writes the hash of the changes in plan.tfplan to plan.fingerprint. It replaces the secret values before the
   # hash. Thus a change of only a secret value does not change the hash. The log of the plan does not show it either.

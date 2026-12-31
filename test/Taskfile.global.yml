@@ -1,0 +1,12 @@
+version: '3'
+
+vars:
+  ALL_PROJECTS: ''
+
+includes:
+  global:
+    taskfile: ../taskfile/global.yml
+    flatten: true
+  infra:
+    taskfile: ../taskfile/infra-approved.yml
+    dir: ./infra

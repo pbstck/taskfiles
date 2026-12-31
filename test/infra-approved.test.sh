@@ -54,6 +54,27 @@ check "deploy/dev applies with no fingerprint" run deploy/dev
 if TF_VAR_size=text run plan/prod; then ko "a plan with an error fails"; else ok "a plan with an error fails"; fi
 check "a plan with an error writes no fingerprint" test ! -s "$GITHUB_OUTPUT"
 
+echo "# With the names of infra.yml"
+check "terraform/plan gives a fingerprint" bash -c "task -y infra:terraform/plan STAGE=prod > '$WORK/log' 2>&1 && grep -q '^plan_fingerprint=' '$GITHUB_OUTPUT'"
+check "terraform/apply applies with no fingerprint in dev" run infra:terraform/apply STAGE=dev
+check "terraform/apply refuses an empty fingerprint in beta" refused infra:terraform/apply STAGE=beta
+check "terraform/apply refuses an empty fingerprint in prod" refused infra:terraform/apply STAGE=prod
+refuses_workspace() { ! TF_WORKSPACE=prod run infra:terraform/apply STAGE=dev && grep -q 'TF_WORKSPACE is set' "$WORK/log"; }
+check "terraform/apply refuses the TF_WORKSPACE of another stage" refuses_workspace
+SIZE=$(run infra:terraform/plan STAGE=prod "ADDITIONAL_VARIABLE=-var size=7" && sed -n 's/^plan_fingerprint=//p' "$GITHUB_OUTPUT")
+check "ADDITIONAL_VARIABLE changes the plan" test -n "$SIZE" -a "$SIZE" != "$(hash_of_plan)"
+apply_size() { APPROVED_PLAN_FINGERPRINT=$SIZE run infra:terraform/apply STAGE=prod "ADDITIONAL_VARIABLE=-var size=7"; }
+check "terraform/apply applies the approved plan in prod" apply_size
+check "lint/check passes" run infra:lint/check
+export GITHUB_SHA=bbbbbbb2222
+GLOBAL=$(run -t Taskfile.global.yml plan/prod && sed -n 's/^plan_fingerprint=//p' "$GITHUB_OUTPUT")
+check "global.yml: plan/prod gives a fingerprint" test -n "$GLOBAL"
+check "global.yml: deploy/prod refuses an empty fingerprint" refused -t Taskfile.global.yml deploy/prod
+apply_global() { APPROVED_PLAN_FINGERPRINT=$GLOBAL run -t Taskfile.global.yml deploy/prod; }
+check "global.yml: deploy/prod applies the approved plan" apply_global
+check "global.yml: the approved version is in prod" test "$(image_in_prod)" = bbbbbbb
+export GITHUB_SHA=aaaaaaa1111
+
 # These plans are difficult to make with Terraform. A false terraform gives the JSON.
 echo "# With a false terraform"
 mkdir "$WORK/bin"
